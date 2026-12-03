@@ -228,14 +228,35 @@ def reembed_incremental(
     model_id: str,
     dimension: int,
 ) -> List[Dict[str, Any]]:
-    """TODO 5: Incrementally embed ONLY chunks whose composite key
+    """Incrementally embed ONLY chunks whose composite key
     `(chunk_hash, model_id, dimension)` does not yet exist in `existing_embeddings`.
 
     CRITICAL: Preserve ALL prior rows in `existing_embeddings` so old and new vectors
     coexist on separate rows during model/dimension cutover!
     """
-    _ = (chunks, existing_embeddings, embedder, model_id, dimension)
-    return []
+    dimension = int(dimension)
+    model_id = str(model_id)
+    seen = {
+        (str(row["chunk_hash"]), str(row["model_id"]), int(row["dimension"]))
+        for row in existing_embeddings
+    }
+    output = list(existing_embeddings)
+    for chunk in chunks:
+        content_hash = str(chunk.get("chunk_hash") or compute_chunk_hash(chunk["text"]))
+        key = (content_hash, model_id, dimension)
+        if key in seen:
+            continue
+        output.append(
+            {
+                "chunk_id": chunk.get("chunk_id"),
+                "chunk_hash": content_hash,
+                "model_id": model_id,
+                "dimension": dimension,
+                "vector": embedder.embed(chunk["text"], dimension=dimension),
+            }
+        )
+        seen.add(key)
+    return output
 
 
 def run_hash_keyed_reembed_drill() -> Dict[str, Any]:
@@ -249,12 +270,8 @@ def run_hash_keyed_reembed_drill() -> Dict[str, Any]:
         - has_both_dim64_and_dim128: bool   (True — vector coexistence!)
     """
     embedder = DeterministicMrlEmbedder()
-    v1_chunks = json.loads((RAW_DATA_DIR / "logix_corpus_v1.json").read_text(encoding="utf-8"))
-    v2_chunks = json.loads((RAW_DATA_DIR / "logix_corpus_v2_update.json").read_text(encoding="utf-8"))
-    for c in v1_chunks:
-        c["chunk_hash"] = compute_chunk_hash(c["text"])
-    for c in v2_chunks:
-        c["chunk_hash"] = compute_chunk_hash(c["text"])
+    v1_chunks = _load_chunks(CORPUS_V1)
+    v2_chunks = _load_chunks(CORPUS_V2)
 
     embedder.reset_counter()
     embs_v1 = reembed_incremental(v1_chunks, [], embedder, embedder.model_id, dimension=64)

@@ -124,7 +124,7 @@ def run_time_travel_proof(warehouse_dir: Optional[Path] = None) -> Dict[str, Any
 # MILESTONE 2 (Core · 15m): Direct Path (Read-Only) vs. Catalog Read/Write
 # =============================================================================
 def run_direct_vs_catalog_drill(warehouse_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """TODO 3: Contrast reading directly by file path (read-only) vs. reading & writing
+    """Contrast reading directly by file path (read-only) vs. reading & writing
     atomically through LocalIcebergCatalog.
 
     Expected return keys:
@@ -133,12 +133,35 @@ def run_direct_vs_catalog_drill(warehouse_dir: Optional[Path] = None) -> Dict[st
         - catalog_count_after_write: int
         - catalog_snapshot_advanced: bool
     """
-    _ = warehouse_dir
+    catalog = _open_catalog(warehouse_dir)
+    table = catalog.create_table(POLICY_TABLE)
+    rows = _load_chunks(CORPUS_V1)
+    snap_before, _ = table.append_rows(rows)
+
+    direct_reader = DirectPathTableReader(table.metadata_path)
+    direct_rows = direct_reader.read_rows()
+    text = "Catalog write probe for the LogiX-VN lab."
+    extra_row = {
+        **rows[0],
+        "doc_id": "POL-CATALOG-PROBE",
+        "chunk_id": "CHUNK-CATALOG-PROBE",
+        "text": text,
+        "chunk_hash": compute_chunk_hash(text),
+    }
+    try:
+        direct_reader.write_rows([extra_row])
+    except PermissionError:
+        direct_write_blocked = True
+    else:
+        direct_write_blocked = False
+
+    catalog_table = catalog.load_table(POLICY_TABLE)
+    snap_after, _ = catalog_table.append_rows([extra_row])
     return {
-        "direct_read_count": 0,
-        "direct_write_blocked": False,
-        "catalog_count_after_write": 0,
-        "catalog_snapshot_advanced": False,
+        "direct_read_count": len(direct_rows),
+        "direct_write_blocked": direct_write_blocked,
+        "catalog_count_after_write": len(catalog_table.read_rows()),
+        "catalog_snapshot_advanced": snap_after > snap_before,
     }
 
 
